@@ -195,9 +195,7 @@ async def handle_health(request: web.Request) -> web.Response:
 async def start_web_server() -> web.AppRunner:
     app = web.Application()
     app.router.add_get("/", handle_health)
-    app.router.add_head("/", handle_health)
     app.router.add_get("/ping", handle_health)
-    app.router.add_head("/ping", handle_health)
 
     runner = web.AppRunner(app)
     await runner.setup()
