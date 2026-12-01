@@ -44,7 +44,7 @@ def save_dollar_rate(rate: float) -> None:
         json.dump({"usd_to_bdt": rate}, f)
 
 
-def main_keyboard() -> InlineKeyboardMarkup:
+def start_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -61,6 +61,25 @@ def main_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def active_rate_keyboard(current_pct: float) -> InlineKeyboardMarkup:
+    other_pct = 36.5 if current_pct == 35.0 else 35.0
+    other_cb = "pct_36.5" if current_pct == 35.0 else "pct_35"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=f"Switch to {other_pct:g}%",
+                    callback_data=other_cb,
+                ),
+                InlineKeyboardButton(
+                    text="💵 Dollar Rate",
+                    callback_data="enter_dollar_rate",
+                ),
+            ]
+        ]
+    )
+
+
 def rate_badge(usd_to_bdt: float | None) -> str:
     if usd_to_bdt is None:
         return "<code>Not Set</code>"
@@ -69,7 +88,6 @@ def rate_badge(usd_to_bdt: float | None) -> str:
 
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext) -> None:
-    await state.clear()
     data = await state.get_data()
     pct = float(data.get("selected_pct", 35.0))
     usd_to_bdt = load_dollar_rate()
@@ -80,9 +98,9 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
         f"• Active Rate: <b>At {pct:g}%</b>\n"
         f"• Dollar Rate: {rate_badge(usd_to_bdt)}\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "অ্যামাউন্ট লিখে পাঠাও অথবা নিচ থেকে অপশন বেছে নাও।"
+        "রেট বেছে নাও অথবা সরাসরি অ্যামাউন্ট পাঠাও।"
     )
-    await message.answer(text, reply_markup=main_keyboard(), parse_mode="HTML")
+    await message.answer(text, reply_markup=start_keyboard(), parse_mode="HTML")
 
 
 @router.callback_query(F.data.startswith("pct_"))
@@ -95,11 +113,15 @@ async def select_percentage(callback: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(None)
 
     text = (
-        f"✅ <b>At {pct:g}%</b> সিলেক্ট হয়েছে\n"
+        f"✅ <b>At {pct:g}%</b> active\n"
         f"💵 Dollar Rate: {rate_badge(usd_to_bdt)}\n\n"
-        "এখন সংখ্যা পাঠাও:"
+        "এখন সংখ্যা লিখে পাঠাও:"
     )
-    await callback.message.answer(text, reply_markup=main_keyboard(), parse_mode="HTML")
+    await callback.message.answer(
+        text,
+        reply_markup=active_rate_keyboard(pct),
+        parse_mode="HTML",
+    )
     await callback.answer()
 
 
@@ -114,7 +136,7 @@ async def prompt_dollar_rate(callback: CallbackQuery, state: FSMContext) -> None
         "━━━━━━━━━━━━━━━━━━━━\n"
         f"{current_line}"
         "নতুন ডলার রেট (BDT) লিখে পাঠাও\n"
-        "<i>উদাহরণ: <code>122</code> বা <code>122.5</code></i>"
+        "<i>উদাহরণ: <code>133.5</code></i>"
     )
     await callback.message.answer(text, parse_mode="HTML")
     await callback.answer()
@@ -129,7 +151,7 @@ async def update_dollar_rate(message: Message, state: FSMContext) -> None:
             raise ValueError()
     except ValueError:
         await message.answer(
-            "❌ সঠিক সংখ্যা লিখো (যেমন: <code>122.5</code>)",
+            "❌ সঠিক সংখ্যা লিখো (যেমন: <code>133.5</code>)",
             parse_mode="HTML",
         )
         return
@@ -137,13 +159,16 @@ async def update_dollar_rate(message: Message, state: FSMContext) -> None:
     save_dollar_rate(new_rate)
     await state.set_state(None)
 
+    data = await state.get_data()
+    pct = float(data.get("selected_pct", 35.0))
+
     text = (
         "✅ <b>Dollar Rate Updated</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        f"• নতুন রেট: <b>৳{new_rate:g}</b> (1 USD)\n\n"
-        "এখন অ্যামাউন্ট পাঠাও:"
+        f"• নতুন রেট: <b>৳{new_rate:g}</b>\n"
+        f"• Active Rate: <b>At {pct:g}%</b>\n\n"
+        "এখন হিসাবের জন্য অ্যামাউন্ট পাঠাও:"
     )
-    await message.answer(text, reply_markup=main_keyboard(), parse_mode="HTML")
+    await message.answer(text, reply_markup=active_rate_keyboard(pct), parse_mode="HTML")
 
 
 @router.message()
@@ -153,17 +178,15 @@ async def calculate_amount(message: Message, state: FSMContext) -> None:
         amount = float(raw)
     except ValueError:
         await message.answer(
-            "⚠️ একটি বৈধ সংখ্যা লিখো অথবা নিচের বাটন ব্যবহার করো:",
-            reply_markup=main_keyboard(),
+            "⚠️ একটি বৈধ সংখ্যা লিখো অথবা /start দিয়ে মেনু খোলো।",
         )
         return
 
     usd_to_bdt = load_dollar_rate()
     if usd_to_bdt is None:
         await message.answer(
-            "⚠️ আগে <b>💵 Enter Dollar Rate & Update</b> বাটনে চেপে ডলার রেট সেট করো:",
-            reply_markup=main_keyboard(),
-            parse_mode="HTML",
+            "⚠️ আগে ডলার রেট সেট করো:",
+            reply_markup=start_keyboard(),
         )
         return
 
@@ -181,9 +204,9 @@ async def calculate_amount(message: Message, state: FSMContext) -> None:
         f"• <b>USD Price:</b> <code>${usd_price:.2f}</code>\n"
         f"• <b>BDT Price:</b> <code>৳{bdt_price:.2f}</code>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        f"<i>Rate: ৳{usd_to_bdt:g}/$ • Multiplier: ×{multiplier:g}</i>"
+        f"<i>Rate: ৳{usd_to_bdt:g}/$ • ×{multiplier:g}</i>"
     )
-    await message.answer(text, reply_markup=main_keyboard(), parse_mode="HTML")
+    await message.answer(text, parse_mode="HTML")
 
 
 async def handle_health(request: web.Request) -> web.Response:
